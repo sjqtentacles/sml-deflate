@@ -1,6 +1,7 @@
 fun runAllSuites () =
   ( Harness.reset ()
   ; DeflateTests.run ()
+  ; EncodeTests.run ()
   ; Harness.run () )
 
 fun main () =

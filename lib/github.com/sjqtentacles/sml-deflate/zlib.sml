@@ -22,6 +22,46 @@ struct
 
   fun byte s i = Char.ord (String.sub (s, i))
 
+  (* serialise a Word32 as 4 bytes, little- or big-endian *)
+  fun w32byte (w, shift) =
+    Char.chr (Word32.toInt (Word32.andb (Word32.>> (w, shift), 0wxFF)))
+  fun le32 w = String.implode [w32byte (w, 0w0),  w32byte (w, 0w8),
+                               w32byte (w, 0w16), w32byte (w, 0w24)]
+  fun be32 w = String.implode [w32byte (w, 0w24), w32byte (w, 0w16),
+                               w32byte (w, 0w8),  w32byte (w, 0w0)]
+
+  (* ----- zlib encode (RFC 1950) ----- *)
+  fun deflateZlib {level} s =
+    let
+      (* CM = 8 (deflate), CINFO = 7 (32K window) -> CMF = 0x78 *)
+      val cmf = 0x78
+      val flevel = if level >= 7 then 3 else if level >= 6 then 2
+                   else if level >= 2 then 1 else 0
+      val flgBase = flevel * 64               (* FLEVEL in the top two bits *)
+      (* FCHECK makes (CMF*256 + FLG) a multiple of 31; FDICT = 0 *)
+      val fcheck = (31 - (cmf * 256 + flgBase) mod 31) mod 31
+      val flg = flgBase + fcheck
+      val header = String.implode [Char.chr cmf, Char.chr flg]
+      val body = Deflate.deflate {level = level} s
+    in
+      header ^ body ^ be32 (adler32 s)
+    end
+
+  (* ----- gzip encode (RFC 1952) ----- *)
+  fun gzip {level} s =
+    let
+      val xfl = if level >= 7 then 2 else if level <= 1 then 4 else 0
+      (* magic, CM=8, FLG=0, MTIME=0 (deterministic), XFL, OS=255 (unknown) *)
+      val header = String.implode
+        [Char.chr 0x1f, Char.chr 0x8b, Char.chr 0x08, Char.chr 0x00,
+         Char.chr 0x00, Char.chr 0x00, Char.chr 0x00, Char.chr 0x00,
+         Char.chr xfl, Char.chr 0xff]
+      val body = Deflate.deflate {level = level} s
+      val isize = Word32.fromInt (String.size s)
+    in
+      header ^ body ^ le32 (Crc32.crc s) ^ le32 isize
+    end
+
   (* ----- zlib (RFC 1950) ----- *)
   fun inflateZlib s =
     if String.size s < 6 then NONE

@@ -2,17 +2,23 @@
 
 [![CI](https://github.com/sjqtentacles/sml-deflate/actions/workflows/ci.yml/badge.svg)](https://github.com/sjqtentacles/sml-deflate/actions/workflows/ci.yml)
 
-Pure, I/O-free DEFLATE **decompression** for Standard ML:
+Pure, I/O-free DEFLATE **compression and decompression** for Standard ML:
 
 - **`Inflate`** - [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951) raw DEFLATE
-  (stored, fixed-Huffman, and dynamic-Huffman blocks with LZ77 back-references).
+  decode (stored, fixed-Huffman, and dynamic-Huffman blocks with LZ77
+  back-references).
+- **`Deflate`** - RFC 1951 raw DEFLATE encode: LZ77 match finding (hash chains
+  over a 32 KB window) plus Huffman coding. Emits whichever of stored,
+  fixed-Huffman, or **dynamic-Huffman** blocks is smallest.
 - **`Zlib`** - [RFC 1950](https://www.rfc-editor.org/rfc/rfc1950) zlib and
   [RFC 1952](https://www.rfc-editor.org/rfc/rfc1952) gzip container wrappers,
-  verifying the Adler-32 / CRC-32 + ISIZE trailers.
+  both directions: decoders verify the Adler-32 / CRC-32 + ISIZE trailers, and
+  encoders emit them.
 
-Everything is a deterministic `string -> string option` (NONE on malformed
-input). Decode covers `Content-Encoding: gzip`/`deflate`. Encoding is future
-work, consistent with the framework's documented follow-ups.
+Decoders are deterministic `string -> string option` (NONE on malformed input);
+encoders are deterministic `{level:int} -> string -> string`. Output is valid
+DEFLATE that `zlib`/`gzip` (and this repo's own inflate) can read, covering
+`Content-Encoding: gzip`/`deflate` in both directions.
 
 Builds and tests identically under **MLton** and **Poly/ML**. Vendors
 [`sml-codec`](https://github.com/sjqtentacles/sml-codec) for CRC-32.
@@ -21,31 +27,46 @@ Builds and tests identically under **MLton** and **Poly/ML**. Vendors
 
 ```sml
 (* Inflate *)
-val inflate : string -> string option            (* raw DEFLATE *)
+val inflate     : string -> string option         (* raw DEFLATE decode *)
+
+(* Deflate *)
+val deflate     : {level:int} -> string -> string  (* raw DEFLATE encode *)
 
 (* Zlib *)
-val inflateZlib : string -> string option         (* RFC 1950 *)
-val inflateGzip : string -> string option         (* RFC 1952 *)
-val adler32     : string -> Word32.word           (* RFC 1950 9 *)
+val inflateZlib : string -> string option          (* RFC 1950 decode *)
+val inflateGzip : string -> string option          (* RFC 1952 decode *)
+val deflateZlib : {level:int} -> string -> string  (* RFC 1950 encode *)
+val gzip        : {level:int} -> string -> string  (* RFC 1952 encode *)
+val adler32     : string -> Word32.word            (* RFC 1950 9 *)
 ```
+
+`level` is `0` for stored (uncompressed) blocks, or `1`..`9` for increasing
+match-chain search effort.
 
 ## Example
 
 ```sml
-(* `gz` is a gzip-compressed byte string (e.g. from a Content-Encoding body) *)
+(* Compress and wrap as gzip, then read it back *)
+val gz = Zlib.gzip {level = 6} "payload bytes"
 val SOME plain = Zlib.inflateGzip gz
 
-(* raw deflate stream *)
-val SOME bytes = Inflate.inflate rawDeflate
+(* raw deflate round-trip *)
+val raw = Deflate.deflate {level = 9} bytes
+val SOME bytes' = Inflate.inflate raw   (* bytes' = bytes *)
 ```
 
 ## Notes / scope
 
-- **Decode only.** The decoder is correctness-first (canonical Huffman with a
-  simple per-bit symbol match), validated against `zlib`/`gzip` reference
-  vectors. A faster table-driven decoder and an encoder are future work.
-- Trailer checksums are verified: zlib Adler-32 and gzip CRC-32 + ISIZE; a
-  mismatch yields `NONE`.
+- **Encode and decode.** The encoder is correctness-first: greedy LZ77 with
+  hash-chain match finding, length-limited (15-bit) canonical Huffman, and
+  per-input block-type selection (stored / fixed / dynamic). Higher `level`
+  values search longer match chains. Output round-trips through this repo's
+  inflate and is accepted by `python3 -c "import zlib; zlib.decompress(...)"`.
+- The decoder is correctness-first too (canonical Huffman with a simple
+  per-bit symbol match), validated against `zlib`/`gzip` reference vectors.
+  A faster table-driven codec is future work.
+- Trailer checksums are verified on decode (zlib Adler-32, gzip CRC-32 +
+  ISIZE; a mismatch yields `NONE`) and emitted on encode.
 
 ## Build
 
@@ -55,8 +76,11 @@ make test-poly   # Poly/ML
 make all-tests   # both
 ```
 
-**10 deterministic checks** against `zlib`/`gzip` reference vectors, green under
-both compilers.
+**132 deterministic checks** - the original `zlib`/`gzip` reference vectors
+plus encode round-trips (`inflate o deflate`, `inflateZlib o deflateZlib`,
+`inflateGzip o gzip`) across levels 0/1/6/9 over empty, short, repetitive,
+binary, random-ish, and >64 KB inputs, and the stored-block framing. Green
+under both compilers.
 
 ## Installation
 
@@ -74,11 +98,12 @@ and reference `sml-deflate.mlb`.
 ```
 lib/github.com/sjqtentacles/
   sml-deflate/
-    inflate.{sig,sml}   RFC 1951 raw DEFLATE
+    inflate.{sig,sml}   RFC 1951 raw DEFLATE decode
+    deflate.{sig,sml}   RFC 1951 raw DEFLATE encode (LZ77 + Huffman)
     zlib.{sig,sml}      RFC 1950/1952 zlib & gzip wrappers + Adler-32
     sources.mlb sml-deflate.mlb
   sml-codec/            vendored dependency (committed)
-test/                   Harness suite (10 checks)
+test/                   Harness suite (132 checks)
 ```
 
 ## License
