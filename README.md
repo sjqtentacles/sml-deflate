@@ -45,14 +45,31 @@ match-chain search effort.
 
 ## Example
 
-```sml
-(* Compress and wrap as gzip, then read it back *)
-val gz = Zlib.gzip {level = 6} "payload bytes"
-val SOME plain = Zlib.inflateGzip gz
+`make example` builds and runs [`examples/demo.sml`](examples/demo.sml), which
+compresses a repetitive text sample with `Deflate.deflate` at several levels,
+round-trips it through `Inflate.inflate`, wraps it in zlib and gzip
+containers and round-trips those, and prints its Adler-32 checksum (output is
+byte-identical under MLton and Poly/ML):
 
-(* raw deflate round-trip *)
-val raw = Deflate.deflate {level = 9} bytes
-val SOME bytes' = Inflate.inflate raw   (* bytes' = bytes *)
+```
+Sample text: 360 bytes
+
+Raw DEFLATE (RFC 1951):
+  level 0: 365 bytes
+  level 1: 50 bytes
+  level 6: 50 bytes
+  level 9: 50 bytes
+  round-trip (level 9) matches original: true
+
+zlib container (RFC 1950):
+  deflateZlib level 6: 56 bytes
+  round-trip matches original: true
+
+gzip container (RFC 1952):
+  gzip level 6: 68 bytes
+  round-trip matches original: true
+
+Adler-32 checksum of sample: 2FC08239
 ```
 
 ## Notes / scope
