@@ -183,6 +183,15 @@ struct
                  (true, Inflate.inflateMax {max = 100} ("\243\072", 0) = NONE
                         andalso Inflate.inflateMax {max = 100} (raw, ~1) = NONE)
 
+      (* the output buffer starts at 1024 bytes and doubles up to the limit *)
+      val data = String.concat (List.tabulate (1100, fn i => Int.toString (i * i mod 9973)))
+      val packed = Deflate.deflate {level = 6} data
+      val () = checkBool "limits around the sizes the output buffer grows through"
+                 (true, String.size data > 4000 andalso
+                        List.all (fn m => cut (packed, 0, m, String.substring (data, 0, m)))
+                          [1023, 1024, 1025, 1500, 2047, 2048, 2049, 3000]
+                        andalso whole (packed, 0, valOf Int.maxInt, data, String.size packed))
+
       fun zmax (m, s) = Zlib.inflateZlibMax {max = m} s
       val size = String.size msg
       val () = checkBool "zlib: limit = size, size + 1"

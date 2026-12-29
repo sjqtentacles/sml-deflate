@@ -107,7 +107,7 @@ make test-poly   # Poly/ML
 make all-tests   # both
 ```
 
-**199 deterministic checks** - the original `zlib`/`gzip` reference vectors
+**200 deterministic checks** - the original `zlib`/`gzip` reference vectors
 plus encode round-trips (`inflate o deflate`, `inflateZlib o deflateZlib`,
 `inflateGzip o gzip`) across levels 0/1/6/9 over empty, short, repetitive,
 binary, random-ish, and >64 KB inputs, the stored-block framing, and malformed
@@ -134,7 +134,7 @@ lib/github.com/sjqtentacles/
     zlib.{sig,sml}      RFC 1950/1952 zlib & gzip wrappers + Adler-32
     sources.mlb sml-deflate.mlb
   sml-codec/            vendored dependency (committed)
-test/                   Harness suite (199 checks)
+test/                   Harness suite (200 checks)
 ```
 
 ## License
