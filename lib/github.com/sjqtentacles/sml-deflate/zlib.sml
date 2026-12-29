@@ -63,28 +63,42 @@ struct
     end
 
   (* ----- zlib (RFC 1950) ----- *)
+  fun zlibHeaderOk s =
+    String.size s >= 2 andalso
+    let
+      val cmf = byte s 0
+      val flg = byte s 1
+      val cm = cmf mod 16          (* compression method, must be 8 *)
+      val cinfo = cmf div 16       (* log2 (window size) - 8, at most 7 *)
+      val fdict = (flg div 32) mod 2   (* needs a preset dictionary *)
+    in
+      cm = 8 andalso cinfo <= 7 andalso fdict = 0
+      (* header check *)
+      andalso (cmf * 256 + flg) mod 31 = 0
+    end
+
+  (* the Adler-32 trailer (big-endian) at [tpos] must end the input *)
+  fun zlibTrailerOk (s, tpos, out) =
+    tpos + 4 = String.size s
+    andalso String.extract (s, tpos, NONE) = be32 (adler32 out)
+
   fun inflateZlib s =
-    if String.size s < 6 then NONE
+    if not (zlibHeaderOk s) then NONE
     else
-      let
-        val cmf = byte s 0
-        val flg = byte s 1
-        val cm = cmf mod 16          (* compression method, must be 8 *)
-        val cinfo = cmf div 16       (* log2 (window size) - 8, at most 7 *)
-        val fdict = (flg div 32) mod 2   (* needs a preset dictionary *)
-        (* header check: (cmf*256 + flg) mod 31 = 0 *)
-        val headerOk = (cmf * 256 + flg) mod 31 = 0
-      in
-        if cm <> 8 orelse cinfo > 7 orelse fdict = 1 orelse not headerOk then NONE
-        else
-          case Inflate.inflateFrom (s, 2) of
-              NONE => NONE
-            | SOME (out, tpos) =>
-                (* the Adler-32 trailer (big-endian) must end the input *)
-                if tpos + 4 = String.size s
-                   andalso String.extract (s, tpos, NONE) = be32 (adler32 out)
-                then SOME out else NONE
-      end
+      case Inflate.inflateFrom (s, 2) of
+          NONE => NONE
+        | SOME (out, tpos) =>
+            if zlibTrailerOk (s, tpos, out) then SOME out else NONE
+
+  fun inflateZlibMax limit s =
+    if not (zlibHeaderOk s) then NONE
+    else
+      case Inflate.inflateMax limit (s, 2) of
+          NONE => NONE
+        | SOME {output, next = NONE} => SOME {output = output, complete = false}
+        | SOME {output, next = SOME tpos} =>
+            if zlibTrailerOk (s, tpos, output)
+            then SOME {output = output, complete = true} else NONE
 
   (* ----- gzip (RFC 1952) ----- *)
   (* Decode the member starting at [start]: SOME (output, index after it). *)

@@ -16,6 +16,13 @@ sig
      NONE if anything is wrong, including bytes left over around the trailer and
      a stream that needs a preset dictionary (FDICT). *)
   val inflateZlib : string -> string option
+  (* [inflateZlibMax {max = m} s] is [inflateZlib s] producing at most [m] bytes
+     of output (a negative [m] counts as 0). With [complete = true] the output
+     is all of the data and every check of [inflateZlib] passed. With
+     [complete = false] there is more: [output] is the first [m] bytes, and
+     neither the rest nor the Adler-32 was checked. See [Inflate.inflateMax]. *)
+  val inflateZlibMax : {max : int} -> string
+                       -> {output : string, complete : bool} option
   (* gzip (RFC 1952): 10+ byte header, DEFLATE body, CRC-32 + ISIZE trailer.
      Several members back to back decode to their concatenated contents. NONE if
      anything is wrong, including bytes after the last member. *)

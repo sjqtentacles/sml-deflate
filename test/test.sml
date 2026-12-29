@@ -143,6 +143,70 @@ struct
                  (true, Zlib.inflateZlib ("\136\028" ^ zlibBody) = NONE)
       val () = checkBool "zlib: preset dictionary required (FDICT)"
                  (true, Zlib.inflateZlib ("\120\032\000\000\000\001" ^ zlibBody) = NONE)
+
+      val () = section "output limit (inflateMax, inflateZlibMax)"
+      fun whole (s, start, m, out, next) =
+        Inflate.inflateMax {max = m} (s, start) = SOME {output = out, next = SOME next}
+      fun cut (s, start, m, out) =
+        Inflate.inflateMax {max = m} (s, start) = SOME {output = out, next = NONE}
+      fun limits (name, s, out) =
+        let
+          val n = String.size out
+          val padded = "xy" ^ s ^ "zz"
+          val next = 2 + String.size s
+        in
+          checkBool (name ^ ": limit = size") (true, whole (padded, 2, n, out, next));
+          checkBool (name ^ ": limit = size + 1") (true, whole (padded, 2, n + 1, out, next));
+          checkBool (name ^ ": limit = size - 1")
+            (true, cut (padded, 2, n - 1, String.substring (out, 0, n - 1)));
+          checkBool (name ^ ": every smaller limit gives that prefix")
+            (true, List.all (fn m => cut (s, 0, m, String.substring (out, 0, m)))
+                     (List.tabulate (Int.min (n, 60), fn m => m)))
+        end
+      (* final block of the stream: its type is in bits 1 and 2 *)
+      fun blockType s = Char.ord (String.sub (s, 0)) div 2 mod 4
+      val long = String.concat (List.tabulate (400, fn i => Int.toString (i * i) ^ ","))
+      val dynamic = Deflate.deflate {level = 9} long
+      val () = checkIntList "stored, fixed and dynamic blocks"
+                 ([0, 1, 2], List.map blockType [storedAbc, raw, dynamic])
+      val () = limits ("stored", storedAbc, "abc")
+      val () = limits ("fixed", raw, msg)
+      val () = limits ("dynamic", dynamic, long)
+      (* a non-final stored block, then a fixed one *)
+      val () = limits ("two blocks", "\000" ^ String.extract (storedAbc, 1, NONE) ^ raw,
+                       "abc" ^ msg)
+      val () = checkBool "limit 0, empty stream"
+                 (true, whole ("\003\000", 0, 0, "", 2))
+      val () = checkBool "negative limit counts as 0"
+                 (true, cut (raw, 0, ~5, "") andalso whole ("\003\000", 0, ~5, "", 2))
+      val () = checkBool "malformed before the limit"
+                 (true, Inflate.inflateMax {max = 100} ("\243\072", 0) = NONE
+                        andalso Inflate.inflateMax {max = 100} (raw, ~1) = NONE)
+
+      fun zmax (m, s) = Zlib.inflateZlibMax {max = m} s
+      val size = String.size msg
+      val () = checkBool "zlib: limit = size, size + 1"
+                 (true, List.all (fn m => zmax (m, zlib) = SOME {output = msg, complete = true})
+                          [size, size + 1])
+      val () = checkBool "zlib: limit = size - 1"
+                 (true, zmax (size - 1, zlib)
+                        = SOME {output = String.substring (msg, 0, size - 1), complete = false})
+      val () = checkBool "zlib: trailer checked only if the stream ends within the limit"
+                 (true, zmax (size, corruptZlib) = NONE
+                        andalso zmax (size, zlib ^ "J") = NONE
+                        andalso zmax (size - 1, corruptZlib) = zmax (size - 1, zlib))
+      val () = checkBool "zlib: bad header"
+                 (true, zmax (3, "\120\032\000\000\000\001" ^ zlibBody) = NONE
+                        andalso zmax (3, "") = NONE)
+
+      (* Fixed block: a zero byte, then matches of length 258 at distance 1, 8 to
+         every 13 bytes, never ending. 1.3 MB that inflate to 206 MB. *)
+      val bomb =
+        "\099\024\005\163\096\020\140\130\081\048\010\070\193\040"
+        ^ String.concat (List.tabulate (100000, fn _ =>
+            "\024\005\163\096\020\140\130\081\048\010\070\193\040"))
+      val () = checkBool "highly compressed stream stops at a small limit"
+                 (true, cut (bomb, 0, 1000, CharVector.tabulate (1000, fn _ => #"\000")))
     in
       ()
     end

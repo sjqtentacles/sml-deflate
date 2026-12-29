@@ -30,12 +30,16 @@ Builds and tests identically under **MLton** and **Poly/ML**. Vendors
 val inflate     : string -> string option         (* raw DEFLATE decode *)
 val inflateFrom : string * int -> (string * int) option
                   (* same, from a byte index; also returns the index after it *)
+val inflateMax  : {max:int} -> string * int -> {output:string, next:int option} option
+                  (* same, at most max bytes out; next = NONE: stopped there *)
 
 (* Deflate *)
 val deflate     : {level:int} -> string -> string  (* raw DEFLATE encode *)
 
 (* Zlib *)
 val inflateZlib : string -> string option          (* RFC 1950 decode *)
+val inflateZlibMax : {max:int} -> string -> {output:string, complete:bool} option
+                  (* same, at most max bytes out; complete = false: stopped there *)
 val inflateGzip : string -> string option          (* RFC 1952 decode *)
 val deflateZlib : {level:int} -> string -> string  (* RFC 1950 encode *)
 val gzip        : {level:int} -> string -> string  (* RFC 1952 encode *)
@@ -88,6 +92,9 @@ Adler-32 checksum of sample: 2FC08239
   NLEN does not match, over-subscribed or incomplete Huffman code sets, reserved
   gzip flags, a wrong gzip header CRC, a window size above 32 KB, and bytes left
   over around a trailer. Streams that need a preset dictionary yield `NONE`.
+- A small hostile stream can expand about 1000 times. For untrusted input use
+  `inflateMax` or `inflateZlibMax`: they stop at the given output size and return
+  the bytes so far, with the rest of the stream and its checksum unchecked.
 - `inflateGzip` decodes every member of a multi-member file and concatenates them.
 - Trailer checksums are verified on decode (zlib Adler-32, gzip CRC-32 +
   ISIZE; a mismatch yields `NONE`) and emitted on encode.
@@ -100,11 +107,11 @@ make test-poly   # Poly/ML
 make all-tests   # both
 ```
 
-**174 deterministic checks** - the original `zlib`/`gzip` reference vectors
+**199 deterministic checks** - the original `zlib`/`gzip` reference vectors
 plus encode round-trips (`inflate o deflate`, `inflateZlib o deflateZlib`,
 `inflateGzip o gzip`) across levels 0/1/6/9 over empty, short, repetitive,
 binary, random-ish, and >64 KB inputs, the stored-block framing, and malformed
-streams and headers that must be rejected. Green under both compilers.
+streams and headers that must be rejected, and output limits. Green under both compilers.
 
 ## Installation
 
@@ -127,7 +134,7 @@ lib/github.com/sjqtentacles/
     zlib.{sig,sml}      RFC 1950/1952 zlib & gzip wrappers + Adler-32
     sources.mlb sml-deflate.mlb
   sml-codec/            vendored dependency (committed)
-test/                   Harness suite (174 checks)
+test/                   Harness suite (199 checks)
 ```
 
 ## License

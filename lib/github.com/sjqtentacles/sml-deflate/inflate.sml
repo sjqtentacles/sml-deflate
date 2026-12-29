@@ -13,6 +13,7 @@
 structure Inflate :> INFLATE =
 struct
   exception Bad
+  exception Full   (* more output than the caller's limit *)
 
   (* ----- bit reader (LSB-first) ----- *)
   (* state: input string, byte position, current byte, #bits left in it *)
@@ -167,23 +168,28 @@ struct
       else 8)
   fun fixedDistLengths () = Vector.tabulate (30, fn _ => 5)
 
-  (* growable output buffer *)
-  fun inflateFrom (input, start) =
+  (* Growable output buffer of at most [limit] bytes, if given. The capacity
+     never exceeds the limit, so only a full buffer has to check it. The result
+     is the output and the index after the stream, NONE if the limit cut it. *)
+  fun run (limit, input, start) =
     let
       val r = newReader (input, start)
-      val cap = ref 1024
+      fun clamp n = case limit of NONE => n | SOME m => Int.min (n, m)
+      val cap = ref (clamp 1024)
       val buf = ref (CharArray.array (!cap, #"\000"))
       val len = ref 0
       fun ensure extra =
         if !len + extra <= !cap then ()
+        else if clamp (!len + extra) < !len + extra then raise Full
         else
           let
             val newCap = ref (!cap)
             val () = while !len + extra > !newCap do newCap := !newCap * 2
-            val nb = CharArray.array (!newCap, #"\000")
+            val newCap = clamp (!newCap)
+            val nb = CharArray.array (newCap, #"\000")
           in
             CharArray.copy { src = !buf, dst = nb, di = 0 };
-            buf := nb; cap := !newCap
+            buf := nb; cap := newCap
           end
       fun putByte b =
         (ensure 1; CharArray.update (!buf, !len, Char.chr b); len := !len + 1)
@@ -318,14 +324,24 @@ struct
              | _ => raise Bad);
           if bfinal = 1 then () else blocks ()
         end
+      fun output () =
+        CharArraySlice.vector (CharArraySlice.slice (!buf, 0, SOME (!len)))
     in
-      (blocks ();
-       SOME (CharArraySlice.vector
-               (CharArraySlice.slice (!buf, 0, SOME (!len))), !(#pos r)))
-      handle Bad => NONE
+      (blocks (); SOME (output (), SOME (!(#pos r))))
+      handle Full => SOME (output (), NONE)
+           | Bad => NONE
            | Subscript => NONE
            | Overflow => NONE
     end
+
+  fun inflateFrom (input, start) =
+    case run (NONE, input, start) of
+        SOME (out, SOME next) => SOME (out, next)
+      | _ => NONE
+
+  fun inflateMax {max} (input, start) =
+    Option.map (fn (out, next) => {output = out, next = next})
+      (run (SOME (Int.max (max, 0)), input, start))
 
   fun inflate input = Option.map #1 (inflateFrom (input, 0))
 end
