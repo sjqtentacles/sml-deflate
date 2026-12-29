@@ -9,4 +9,11 @@ signature INFLATE =
 sig
   (* Inflate a raw DEFLATE (RFC 1951) byte string. NONE on malformed input. *)
   val inflate : string -> string option
+
+  (* [inflateFrom (s, start)] inflates the raw DEFLATE stream that begins at
+     byte [start] of [s] and may be followed by other data: SOME (output, next)
+     where [next] is the index just after the last byte the stream touches, or
+     NONE on malformed input. For container formats that store a trailer or
+     another member after the stream. *)
+  val inflateFrom : string * int -> (string * int) option
 end

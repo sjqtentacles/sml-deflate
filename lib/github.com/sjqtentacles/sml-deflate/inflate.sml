@@ -18,7 +18,7 @@ struct
   (* state: input string, byte position, current byte, #bits left in it *)
   type reader = { s : string, pos : int ref, cur : int ref, nbits : int ref }
 
-  fun newReader s = { s = s, pos = ref 0, cur = ref 0, nbits = ref 0 }
+  fun newReader (s, start) = { s = s, pos = ref start, cur = ref 0, nbits = ref 0 }
 
   fun nextByte (r : reader) =
     let val p = !(#pos r) in
@@ -53,6 +53,26 @@ struct
      a decode function. We build a canonical decoder following RFC 1951 3.2.2.
      We store, per length L (1..maxlen): first code value and the symbol array
      offset. Decoding reads bits MSB-into-code one at a time. *)
+
+  (* Reject the code-length sets zlib rejects: over-subscribed ones (Kraft sum
+     above 1) and incomplete ones. A set with no codes, or with just one code of
+     length 1, is let through when [allowSingle] holds: 3.2.7 encodes "one
+     distance code" and "no distance codes" that way. *)
+  fun checkLengths allowSingle (lengths : int vector) =
+    let
+      val full = 32768                      (* 2^15, the Kraft sum of 1 *)
+      fun weight (0, _) = 0
+        | weight (len, w) = if len = 1 then w else weight (len - 1, w div 2)
+      val (sum, used) =
+        Vector.foldl (fn (len, (sum, used)) =>
+                        (sum + weight (len, full div 2),
+                         if len > 0 then used + 1 else used)) (0, 0) lengths
+    in
+      if sum = full
+         orelse (allowSingle andalso
+                 (used = 0 orelse (used = 1 andalso sum = full div 2)))
+      then () else raise Bad
+    end
 
   (* Build a decoder from an array of code lengths (indexed by symbol).
      Returns a function reader -> symbol. *)
@@ -148,9 +168,9 @@ struct
   fun fixedDistLengths () = Vector.tabulate (30, fn _ => 5)
 
   (* growable output buffer *)
-  fun inflate input =
+  fun inflateFrom (input, start) =
     let
-      val r = newReader input
+      val r = newReader (input, start)
       val cap = ref 1024
       val buf = ref (CharArray.array (!cap, #"\000"))
       val len = ref 0
@@ -205,8 +225,11 @@ struct
           val lenLo = nextByte r
           val lenHi = nextByte r
           val n = lenLo + lenHi * 256
-          val _ = nextByte r  (* NLEN lo *)
-          val _ = nextByte r  (* NLEN hi *)
+          val nlenLo = nextByte r
+          val nlenHi = nextByte r
+          (* NLEN is the one's complement of LEN (3.2.4) *)
+          val () = if lenLo + nlenLo = 255 andalso lenHi + nlenHi = 255 then ()
+                   else raise Bad
           fun copy k =
             if k >= n then () else (putByte (nextByte r); copy (k + 1))
         in
@@ -220,6 +243,8 @@ struct
         let
           val hlit = getBits r 5 + 257
           val hdist = getBits r 5 + 1
+          (* symbols 286-287 and distance codes 30-31 never occur (3.2.5) *)
+          val () = if hlit > 286 orelse hdist > 30 then raise Bad else ()
           val hclen = getBits r 4 + 4
           val clLens = Array.array (19, 0)
           fun readCl i =
@@ -227,6 +252,7 @@ struct
             else (Array.update (clLens, Vector.sub (clOrder, i), getBits r 3);
                   readCl (i + 1))
           val () = readCl 0
+          val () = checkLengths false (Array.vector clLens)
           val clDec = buildDecoder (Array.vector clLens)
           (* decode hlit+hdist code lengths using clDec, handling 16/17/18 *)
           val total = hlit + hdist
@@ -241,7 +267,8 @@ struct
                     val rep = getBits r 2 + 3
                     val prev = if i = 0 then raise Bad else Array.sub (all, i - 1)
                     fun fill (k, j) =
-                      if k >= rep orelse j >= total then j
+                      if k >= rep then j
+                      else if j >= total then raise Bad   (* repeat overruns *)
                       else (Array.update (all, j, prev); fill (k + 1, j + 1))
                   in
                     readLens (fill (0, i))
@@ -250,7 +277,8 @@ struct
                   let
                     val rep = getBits r 3 + 3
                     fun fill (k, j) =
-                      if k >= rep orelse j >= total then j
+                      if k >= rep then j
+                      else if j >= total then raise Bad
                       else (Array.update (all, j, 0); fill (k + 1, j + 1))
                   in
                     readLens (fill (0, i))
@@ -259,7 +287,8 @@ struct
                   let
                     val rep = getBits r 7 + 11
                     fun fill (k, j) =
-                      if k >= rep orelse j >= total then j
+                      if k >= rep then j
+                      else if j >= total then raise Bad
                       else (Array.update (all, j, 0); fill (k + 1, j + 1))
                   in
                     readLens (fill (0, i))
@@ -268,6 +297,10 @@ struct
           val () = readLens 0
           val litLens = Vector.tabulate (hlit, fn i => Array.sub (all, i))
           val distLens = Vector.tabulate (hdist, fn i => Array.sub (all, hlit + i))
+          (* without an end-of-block code the block could never end *)
+          val () = if Vector.sub (litLens, 256) = 0 then raise Bad else ()
+          val () = checkLengths true litLens
+          val () = checkLengths true distLens
         in
           inflateBlock (buildDecoder litLens, buildDecoder distLens)
         end
@@ -288,9 +321,11 @@ struct
     in
       (blocks ();
        SOME (CharArraySlice.vector
-               (CharArraySlice.slice (!buf, 0, SOME (!len)))))
+               (CharArraySlice.slice (!buf, 0, SOME (!len))), !(#pos r)))
       handle Bad => NONE
            | Subscript => NONE
            | Overflow => NONE
     end
+
+  fun inflate input = Option.map #1 (inflateFrom (input, 0))
 end

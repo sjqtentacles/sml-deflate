@@ -12,9 +12,13 @@
 
 signature ZLIB =
 sig
-  (* zlib (RFC 1950): 2-byte header, DEFLATE body, 4-byte Adler-32 trailer. *)
+  (* zlib (RFC 1950): 2-byte header, DEFLATE body, 4-byte Adler-32 trailer.
+     NONE if anything is wrong, including bytes left over around the trailer and
+     a stream that needs a preset dictionary (FDICT). *)
   val inflateZlib : string -> string option
-  (* gzip (RFC 1952): 10+ byte header, DEFLATE body, CRC-32 + ISIZE trailer. *)
+  (* gzip (RFC 1952): 10+ byte header, DEFLATE body, CRC-32 + ISIZE trailer.
+     Several members back to back decode to their concatenated contents. NONE if
+     anything is wrong, including bytes after the last member. *)
   val inflateGzip : string -> string option
 
   (* Wrap a DEFLATE-compressed body in a zlib (RFC 1950) container. *)

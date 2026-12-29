@@ -28,6 +28,8 @@ Builds and tests identically under **MLton** and **Poly/ML**. Vendors
 ```sml
 (* Inflate *)
 val inflate     : string -> string option         (* raw DEFLATE decode *)
+val inflateFrom : string * int -> (string * int) option
+                  (* same, from a byte index; also returns the index after it *)
 
 (* Deflate *)
 val deflate     : {level:int} -> string -> string  (* raw DEFLATE encode *)
@@ -82,6 +84,11 @@ Adler-32 checksum of sample: 2FC08239
 - The decoder is correctness-first too (canonical Huffman with a simple
   per-bit symbol match), validated against `zlib`/`gzip` reference vectors.
   A faster table-driven codec is future work.
+- Corrupt input that `zlib` rejects is rejected here too: a stored block whose
+  NLEN does not match, over-subscribed or incomplete Huffman code sets, reserved
+  gzip flags, a wrong gzip header CRC, a window size above 32 KB, and bytes left
+  over around a trailer. Streams that need a preset dictionary yield `NONE`.
+- `inflateGzip` decodes every member of a multi-member file and concatenates them.
 - Trailer checksums are verified on decode (zlib Adler-32, gzip CRC-32 +
   ISIZE; a mismatch yields `NONE`) and emitted on encode.
 
@@ -93,11 +100,11 @@ make test-poly   # Poly/ML
 make all-tests   # both
 ```
 
-**132 deterministic checks** - the original `zlib`/`gzip` reference vectors
+**174 deterministic checks** - the original `zlib`/`gzip` reference vectors
 plus encode round-trips (`inflate o deflate`, `inflateZlib o deflateZlib`,
 `inflateGzip o gzip`) across levels 0/1/6/9 over empty, short, repetitive,
-binary, random-ish, and >64 KB inputs, and the stored-block framing. Green
-under both compilers.
+binary, random-ish, and >64 KB inputs, the stored-block framing, and malformed
+streams and headers that must be rejected. Green under both compilers.
 
 ## Installation
 
@@ -120,7 +127,7 @@ lib/github.com/sjqtentacles/
     zlib.{sig,sml}      RFC 1950/1952 zlib & gzip wrappers + Adler-32
     sources.mlb sml-deflate.mlb
   sml-codec/            vendored dependency (committed)
-test/                   Harness suite (132 checks)
+test/                   Harness suite (174 checks)
 ```
 
 ## License
