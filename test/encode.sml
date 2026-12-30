@@ -52,6 +52,40 @@ struct
     , ("randomish",    randStr (1, 70000))                (* 70 KB, >64 KB *)
     , ("mixed text",   repeat ("The quick brown fox jumps over the lazy dog. ", 400)) ]
 
+  (* Byte values (i * mult) mod 256 for i = 0, 1, ..., taken from groups of
+     (how many values, occurrences of each), in a seeded shuffled order. *)
+  fun shuffled (seed, mult, groups) =
+    let
+      fun expand ([], _) = []
+        | expand ((k, w) :: rest, i) =
+            String.concat (List.tabulate (k, fn j =>
+              repeat (str (Char.chr ((i + j) * mult mod 256)), w))) :: expand (rest, i + k)
+      val s = String.concat (expand (groups, 0))
+      val a = CharArray.tabulate (String.size s, fn i => String.sub (s, i))
+      val st = ref (Word32.fromInt seed)
+      fun loop i =
+        if i <= 0 then ()
+        else
+          let
+            val () = st := Word32.+ (Word32.* (!st, 0w1103515245), 0w12345)
+            val r = Word32.toInt (Word32.andb (Word32.>> (!st, 0w8), 0wx7FFFFF))
+            val j = r mod (i + 1)
+            val t = CharArray.sub (a, i)
+          in
+            CharArray.update (a, i, CharArray.sub (a, j));
+            CharArray.update (a, j, t); loop (i - 1)
+          end
+    in
+      loop (CharArray.length a - 1);
+      CharArraySlice.vector (CharArraySlice.full a)
+    end
+
+  (* The code-length alphabet of these needs a Huffman tree deeper than its
+     7-bit limit by more than one unit of Kraft sum. *)
+  val deepTrees =
+    [ ("191 values", shuffled (205, 155, [(1,128),(2,64),(4,32),(9,16),(18,8),(34,4),(49,2),(74,1)]))
+    , ("256 values", shuffled (3, 7, [(1,256),(1,128),(2,64),(5,32),(10,16),(22,8),(43,4),(65,2),(107,1)])) ]
+
   fun roundTrip label x =
     List.app
       (fn lvl =>
@@ -69,6 +103,18 @@ struct
     let
       val () = section "raw DEFLATE round-trip (Inflate.inflate o Deflate.deflate)"
       val () = List.app (fn (label, x) => roundTrip label x) corpus
+
+      val () = section "length-limited code lengths keep the dynamic block"
+      val () = List.app
+                 (fn (label, x) =>
+                    let val enc = Deflate.deflate {level = 6} x
+                    in
+                      checkBool ("round-trip " ^ label) (true, Inflate.inflate enc = SOME x);
+                      (* below 95% of the input: neither stored nor fixed gets there *)
+                      checkBool ("dynamic block used for " ^ label)
+                        (true, String.size enc * 100 < String.size x * 95)
+                    end)
+                 deepTrees
 
       val () = section "stored block framing (level 0)"
       (* level 0 of "abc": BFINAL=1,BTYPE=00, LEN=3, NLEN=~3, then abc *)
