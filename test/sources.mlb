@@ -5,5 +5,8 @@ $(SML_LIB)/basis/basis.mlb
 harness.sml
 test.sml
 encode.sml
+vectors.sml
+features.sml
+review.sml
 entry.sml
 main.sml
